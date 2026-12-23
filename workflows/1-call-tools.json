@@ -1,0 +1,2220 @@
+{
+  "name": "Kestrel: call tools",
+  "nodes": [
+    {
+      "id": "c104506d-423c-4e11-b3dd-a062123d6680",
+      "name": "Tool webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        512
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kestrel-tools",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "b4eca7c2-17d0-4add-b567-a4c9f051077d",
+      "name": "Read request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        512
+      ],
+      "parameters": {
+        "jsCode": "// Retell signs the raw body: header \"v={ms},d={hex}\", HMAC-SHA256(body + ms).\nconst started = Date.now();\nconst item = $input.first();\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst raw = buf.toString('utf8');\nconst header = String((item.json.headers || {})['x-retell-signature'] || '');\nconst m = header.match(/^v=(\\d+),d=([0-9a-fA-F]+)$/);\nlet b = {};\ntry { b = JSON.parse(raw) || {}; } catch (e) {}\nconst c = b.call || {};\nconst a = b.args || {};\n// The number comes from the phone line or from the fixed argument, never from the caller's words.\n// An unset variable arrives as the text {{user_number}} and counts as \"no number\".\nconst num = String(c.from_number || a.caller_number || '');\nreturn [{ json: {\n  started_ms: started,\n  sent_ms: m ? Number(m[1]) : 0,\n  expected: m ? m[2].toLowerCase() : '',\n  signed_string: raw + (m ? m[1] : ''),\n  tool: String(b.name || ''),\n  call_id: String(c.call_id || ''),\n  phone: /^\\+[0-9]{8,15}$/.test(num) ? num : '',\n  args: a\n} }];"
+      }
+    },
+    {
+      "id": "8104c9f9-3c10-4053-9742-c7430d4d4109",
+      "name": "Compute HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        448,
+        512
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signed_string }}",
+        "dataPropertyName": "computed",
+        "encoding": "hex"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "YOUR_RETELL_WEBHOOK_KEY_CREDENTIAL_ID",
+          "name": "Retell webhook key"
+        }
+      }
+    },
+    {
+      "id": "912f6347-e272-4cb7-8a44-7b78597d410c",
+      "name": "Check signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        512
+      ],
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nconst fresh = Math.abs(j.started_ms - j.sent_ms) <= 5 * 60 * 1000;\nreturn [{ json: {\n  accepted: j.expected !== '' && j.computed === j.expected && fresh && j.call_id !== '',\n  started_ms: j.started_ms, tool: j.tool, call_id: j.call_id, phone: j.phone, args: j.args\n} }];"
+      }
+    },
+    {
+      "id": "24f4c6c4-ad3d-4ad3-82fe-bbafba897e21",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        512
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.accepted }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "3b1057d0-87b2-4644-b935-5cddd3133ca7",
+      "name": "Which tool?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1120,
+        400
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.tool }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "check_availability"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                }
+              },
+              "outputKey": "check_availability",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.tool }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "book_appointment"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                }
+              },
+              "outputKey": "book_appointment",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.tool }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "find_appointment"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                }
+              },
+              "outputKey": "find_appointment",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.tool }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "reschedule_appointment"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                }
+              },
+              "outputKey": "reschedule_appointment",
+              "renameOutput": true
+            },
+            {
+              "conditions": {
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.tool }}",
+                    "operator": {
+                      "operation": "equals",
+                      "type": "string"
+                    },
+                    "rightValue": "request_callback"
+                  }
+                ],
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                }
+              },
+              "outputKey": "request_callback",
+              "renameOutput": true
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "unknown"
+        }
+      }
+    },
+    {
+      "id": "5241ce2e-0dca-48d3-84f0-8bab510435c5",
+      "name": "Day to search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// A visit needs at least two hours notice.\nconst a = $input.first().json.args || {};\nconst zone = 'America/Denver';\nconst now = DateTime.now().setZone(zone);\nconst earliest = now.plus({ hours: 2 });\nlet d = DateTime.fromISO(String(a.date || ''), { zone });\nconst asked = d.isValid && d >= now.startOf('day');\nif (!asked) d = now;\nconst t = String(a.time || '').match(/^([01]?[0-9]|2[0-3]):([0-5][0-9])/);\nconst from = d.startOf('day') > earliest ? d.startOf('day') : earliest;\nreturn [{ json: {\n  asked_date: asked ? d.toFormat('yyyy-MM-dd') : '',\n  asked_minutes: t ? Number(t[1]) * 60 + Number(t[2]) : -1,\n  from_ms: from.toMillis(),\n  to_ms: d.plus({ days: 13 }).endOf('day').toMillis()\n} }];"
+      }
+    },
+    {
+      "id": "cd0b728f-fbfd-4c6f-baff-52ec34208270",
+      "name": "GHL: free slots",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/calendars/YOUR_GHL_CALENDAR_ID/free-slots",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "startDate",
+              "value": "={{ $json.from_ms }}"
+            },
+            {
+              "name": "endDate",
+              "value": "={{ $json.to_ms }}"
+            },
+            {
+              "name": "timezone",
+              "value": "America/Denver"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-04-15"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 3000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "2f46e3be-300f-43bf-9c51-3365f4269a7b",
+      "name": "Choose up to three",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst q = $('Day to search').first().json;\nconst req = $('Check signature').first().json;\nconst done = function (status, reason, result, slots) {\n  return [{ json: { status, reason, answer: { result, slots }, duration_ms: Date.now() - req.started_ms } }];\n};\nif (res.statusCode !== 200) {\n  const why = res.statusCode ? 'calendar answered ' + res.statusCode : 'calendar did not answer';\n  return done('error', why, 'The calendar is not available right now. Do not name or confirm any time. Apologize and offer a callback.', []);\n}\nconst minutes = function (s) { return Number(s.slice(11, 13)) * 60 + Number(s.slice(14, 16)); };\nconst sayTime = function (m) {\n  const h = Math.floor(m / 60), r = m % 60;\n  return ((h + 11) % 12 + 1) + (r ? ':' + String(r).padStart(2, '0') : '') + (h < 12 ? ' AM' : ' PM');\n};\nconst sayDay = function (d) { return DateTime.fromISO(d, { zone: 'utc' }).setLocale('en-US').toFormat('cccc, LLLL d'); };\nconst body = res.body || {};\nconst days = Object.keys(body).filter(k => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(k) && (body[k].slots || []).length).sort()\n  .map(k => ({ day: k, list: body[k].slots.map(s => ({ start_time: s, day: k, m: minutes(s) })) }));\nif (!days.length) return done('refused', 'no_slots', 'There are no free times in the next two weeks. Offer a callback.', []);\n\nconst want = q.asked_minutes;\nconst three = function (list) {\n  const hours = list.filter(s => s.m % 60 === 0);\n  const pool = hours.length >= 3 ? hours : list;\n  if (pool.length <= 3) return pool;\n  if (want >= 0) return pool.slice().sort((x, y) => Math.abs(x.m - want) - Math.abs(y.m - want)).slice(0, 3).sort((x, y) => x.m - y.m);\n  return [pool[0], pool[Math.floor(pool.length / 2)], pool[pool.length - 1]];\n};\nconst say = s => sayDay(s.day) + ' at ' + sayTime(s.m);\nconst out = list => list.map(s => ({ start_time: s.start_time, say: say(s) }));\nconst names = list => list.map(say).join('; ');\n\nif (q.asked_date) {\n  const same = days.find(d => d.day === q.asked_date);\n  if (same) {\n    const exact = want >= 0 ? same.list.find(s => s.m === want) : null;\n    if (exact) return done('success', '', say(exact) + ' is free.', out([exact]));\n    const list = three(same.list);\n    const lead = want >= 0 ? sayTime(want) + ' on ' + sayDay(same.day) + ' is not available. ' : '';\n    return done('success', '', lead + 'Free times: ' + names(list) + '.', out(list));\n  }\n  const next = days[0];\n  const list = three(next.list);\n  return done('success', '', 'There are no free times on ' + sayDay(q.asked_date) + '. The next free day: ' + names(list) + '.', out(list));\n}\nconst near = days.slice(0, 3).map(d => {\n  if (want < 0) return d.list.find(s => s.m % 60 === 0) || d.list[0];\n  return d.list.slice().sort((x, y) => Math.abs(x.m - want) - Math.abs(y.m - want))[0];\n});\nreturn done('success', '', 'Nearest free times: ' + names(near) + '.', out(near));"
+      }
+    },
+    {
+      "id": "fee85782-48ef-468d-9348-76d75a973b07",
+      "name": "Answer: free times",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2016,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.answer) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "19ff8523-31c2-4795-be38-2ad4afe8be04",
+      "name": "Log slot search",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2240,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "insert into public.tool_events (call_id, tool, args, result, status, reason, duration_ms) values ($1, 'check_availability', $2::jsonb, $3::jsonb, $4, nullif($5, ''), $6::int) returning id, status, reason",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call_id, JSON.stringify($('Check signature').first().json.args), JSON.stringify($('Choose up to three').first().json.answer), $('Choose up to three').first().json.status, $('Choose up to three').first().json.reason, $('Choose up to three').first().json.duration_ms] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "792969f8-9642-4d7a-bc60-c0f4ce71d05c",
+      "name": "Calendar failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2464,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "error"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d6457075-959d-4d18-8786-ba8667877854",
+      "name": "Report calendar failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2688,
+        0
+      ],
+      "parameters": {
+        "errorType": "errorMessage",
+        "errorMessage": "={{ 'check_availability: ' + $json.reason }}"
+      }
+    },
+    {
+      "id": "946dbafa-703e-4583-9e76-1112d7343bd0",
+      "name": "Booking details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        352
+      ],
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst a = r.args || {};\nconst zone = 'America/Denver';\nconst text = v => String(v ?? '').trim().slice(0, 300);\nconst start = DateTime.fromISO(text(a.start_time), { zone });\nconst zip = (text(a.zip).match(/^[0-9]{5}(?=$|-)/) || [''])[0];\n// A spoken number is used only when the line gives none.\nconst digits = text(a.phone_number).replace(/[^0-9]/g, '');\nconst spoken = digits.length === 10 ? '+1' + digits : (digits.length === 11 && digits[0] === '1' ? '+' + digits : '');\nconst phone = r.phone || spoken;\nconst missing = [];\nif (!text(a.name)) missing.push('name');\nif (!text(a.street_address)) missing.push('street address');\nif (!zip) missing.push('five-digit ZIP code');\nif (!phone) missing.push('phone number');\nconst timeOk = start.isValid && start > DateTime.now();\nconst iso = timeOk ? start.toISO({ suppressMilliseconds: true }) : '';\nconst plain = v => text(v).toLowerCase().replace(/[^a-z0-9]/g, '');\nreturn [{ json: {\n  complete: missing.length === 0 && timeOk,\n  missing, time_ok: timeOk,\n  name: text(a.name), street_address: text(a.street_address), roof_issue: text(a.roof_issue), zip, phone,\n  start: iso,\n  end: timeOk ? start.plus({ minutes: 60 }).toISO({ suppressMilliseconds: true }) : '',\n  // The booking goes through only if the same details were read back to the caller before.\n  confirm_key: [iso, plain(a.name), plain(a.street_address), zip].join('|'),\n  say: timeOk ? start.setLocale('en-US').toFormat(start.minute ? \"cccc, LLLL d 'at' h:mm a\" : \"cccc, LLLL d 'at' h a\") : ''\n} }];"
+      }
+    },
+    {
+      "id": "c8a7d79c-eeb2-48d2-8650-2f939e7d91df",
+      "name": "Details complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        352
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.complete }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "239af425-9cce-48a9-b241-9ffa1581567b",
+      "name": "Check ZIP and claim time",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1792,
+        336
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "with i as (select $1::text as call_id, $2::timestamptz as t, $3::text as zip),\nz as (select public.in_service_area(i.zip) as ok from i),\nconf as (\n  select exists (\n    select 1 from public.tool_events e, i\n    where e.call_id = i.call_id and e.tool = 'book_appointment' and e.reason = 'needs_confirmation'\n      and e.result->>'confirm_key' = $7 and e.created_at < now() - interval '4 seconds') as ok),\nprev as (\n  select a.requested_starts_at = i.t as same_time,\n         case when a.status = 'creating' and a.updated_at > now() - interval '10 seconds' then 'running'\n              when a.status = 'creating' then 'unknown' else a.status end as state\n  from public.appointments a, i where a.call_id = i.call_id and a.status <> 'failed'),\nins as (\n  insert into public.appointments as a (call_id, requested_starts_at, starts_at, name_heard, street_address, zip, roof_issue)\n  select i.call_id, i.t, i.t, $4, $5, i.zip, $6 from i, z, conf where z.ok and conf.ok and not exists (select 1 from prev where not same_time)\n  on conflict (call_id, requested_starts_at) do update\n    set status = 'creating', name_heard = excluded.name_heard, street_address = excluded.street_address, zip = excluded.zip, roof_issue = excluded.roof_issue\n    where a.status = 'failed'\n  returning a.id)\nselect (select ok from z) as in_area,\n       (select ok from conf) as confirmed,\n       coalesce((select state from prev where same_time), '') as same_state,\n       coalesce((select state from prev where not same_time order by state limit 1), '') as other_state,\n       coalesce((select id from ins)::text, '') as claimed_id",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call_id, $json.start, $json.zip, $json.name, $json.street_address, $json.roof_issue, $json.confirm_key] }}"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "5d5171a1-43f6-4e17-899c-1e091e7b1ae7",
+      "name": "Time claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2016,
+        336
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.claimed_id || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "108e57f9-93eb-4b77-b8ad-5d28d857b411",
+      "name": "GHL: contact by phone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2240,
+        272
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ locationId: 'YOUR_GHL_LOCATION_ID', phone: $('Booking details').first().json.phone }) }}",
+        "options": {
+          "timeout": 3000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "693edda9-fd81-470a-bb47-8350af0b2d53",
+      "name": "Contact found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2464,
+        272
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.body?.contact?.id || '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "fce9a85b-74cb-469c-ac8e-596a5c7c2ec4",
+      "name": "GHL: create appointment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2688,
+        192
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/calendars/events/appointments",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-04-15"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ calendarId: 'YOUR_GHL_CALENDAR_ID', locationId: 'YOUR_GHL_LOCATION_ID', contactId: $json.body.contact.id, startTime: $('Booking details').first().json.start, endTime: $('Booking details').first().json.end, title: 'Roof inspection: ' + $('Booking details').first().json.name, address: $('Booking details').first().json.street_address + ', ' + $('Booking details').first().json.zip, appointmentStatus: 'confirmed', toNotify: false }) }}",
+        "options": {
+          "timeout": 3000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "7016ee79-3b53-4cc7-b344-d0e9beba9cda",
+      "name": "Booking result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        416
+      ],
+      "parameters": {
+        "jsCode": "// Every path ends here. The agent may say \"booked\" only when the calendar returned an event id.\nconst req = $('Check signature').first().json;\nconst d = $('Booking details').first().json;\nconst ran = name => $(name).isExecuted ? $(name).first().json : null;\nconst zone = ran('Is this ZIP covered?');\nconst cl = ran('Check ZIP and claim time');\nconst co = ran('GHL: contact by phone');\nconst ap = ran('GHL: create appointment');\nconst contact = co && co.body && co.body.contact ? co.body.contact : {};\nconst o = { status: 'error', reason: '', appointment_status: '', result: '', booked: false, email_on_file: null, event_id: '' };\nconst sorry = 'The booking is not confirmed. Do not say it is booked. Call request_callback now, and only after it answers tell the caller that someone will call back.';\n\nif (!d.complete) {\n  o.status = 'refused';\n  if (zone && zone.outside === true) {\n    o.reason = 'out_of_area'; o.result = 'Not booked. ZIP ' + d.zip + ' is outside the service area.';\n  } else {\n    o.reason = 'missing_details';\n    o.result = d.missing.length ? 'Not booked yet, nothing is wrong. Ask the caller for: ' + d.missing.join(', ') + '. Then call this tool again.'\n      : 'Not booked yet. Use a start_time returned by check_availability.';\n  }\n} else if (!cl || cl.in_area === undefined) {\n  o.reason = 'database did not answer'; o.result = sorry;\n} else if (!cl.in_area) {\n  o.status = 'refused'; o.reason = 'out_of_area';\n  o.result = 'Not booked. ZIP ' + d.zip + ' is outside the service area.';\n} else if (!cl.claimed_id) {\n  if (cl.same_state === 'booked') {\n    o.status = 'success'; o.reason = 'already_booked'; o.booked = true;\n    o.result = 'Already booked: ' + d.say + '. Do not book it again.';\n  } else if (['booked', 'rescheduled'].includes(cl.other_state) || cl.same_state === 'rescheduled') {\n    o.status = 'refused'; o.reason = 'has_appointment';\n    o.result = 'This caller already booked a time in this call. To change it, use reschedule_appointment.';\n  } else if (cl.same_state === 'unknown' || cl.other_state === 'unknown') {\n    o.status = 'unknown'; o.reason = 'previous attempt is not confirmed'; o.result = sorry;\n  } else if (!cl.same_state && !cl.other_state && cl.confirmed !== true) {\n    // First call with these details: the caller has not heard them yet.\n    o.status = 'refused'; o.reason = 'needs_confirmation';\n    o.result = 'Not booked yet. Read this to the caller, then stop and wait for the answer: \"To confirm: ' + d.say + ', ' + d.name + ', ' + d.street_address + ', ZIP ' + d.zip.split('').join(' ') + '. Is that right?\" If the caller says yes, call this tool again with exactly the same details.';\n  } else {\n    // Another attempt of the same call is running right now.\n    o.status = 'refused'; o.reason = 'in_progress';\n    o.result = 'The previous booking attempt is still being processed. Wait a few seconds, then call this tool again with the same details.';\n  }\n} else if (!contact.id) {\n  o.reason = 'contact: ' + (co && co.statusCode ? 'answered ' + co.statusCode : 'no answer');\n  o.appointment_status = 'failed'; o.result = sorry;\n} else if (ap && ap.statusCode >= 200 && ap.statusCode < 300 && ap.body && ap.body.id) {\n  o.status = 'success'; o.booked = true; o.event_id = ap.body.id; o.appointment_status = 'booked';\n  o.email_on_file = !!contact.email;\n  o.result = 'Booked: ' + d.say + '. ' + (contact.email ? 'A confirmation will go to the email address on file.' : 'There is no email address on file.');\n} else if (ap && ap.statusCode >= 400 && ap.statusCode < 500) {\n  o.appointment_status = 'failed';\n  if (/slot/i.test(JSON.stringify(ap.body || ''))) {\n    o.status = 'refused'; o.reason = 'slot_taken';\n    o.result = 'Not booked. ' + d.say + ' is not available. Call check_availability again and offer new times.';\n  } else { o.reason = 'appointment: answered ' + ap.statusCode; o.result = sorry; }\n} else {\n  // Timeout or server error: the appointment may exist. Never retried, checked after the call.\n  o.status = 'unknown'; o.appointment_status = 'unknown';\n  o.reason = 'appointment: ' + (ap && ap.statusCode ? 'answered ' + ap.statusCode : 'no answer'); o.result = sorry;\n}\nconst answer = { result: o.result, booked: o.booked };\nif (o.email_on_file !== null) answer.email_on_file = o.email_on_file;\nconst log = o.reason === 'needs_confirmation' ? Object.assign({}, answer, { confirm_key: d.confirm_key }) : answer;\nreturn [{ json: {\n  status: o.status, reason: o.reason, answer, log,\n  claimed_id: (cl && cl.claimed_id) || '', appointment_status: o.appointment_status,\n  contact_id: contact.id || '', contact_is_new: contact.id ? String(!!co.body.new) : '', event_id: o.event_id,\n  duration_ms: Date.now() - req.started_ms\n} }];"
+      }
+    },
+    {
+      "id": "5b28ce5a-e3a6-42b5-9841-a723e8e6a107",
+      "name": "Respond unknown tool",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1344,
+        1712
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"unknown tool\"}",
+        "options": {
+          "responseCode": 400
+        }
+      }
+    },
+    {
+      "id": "8ee7280f-1a81-4ff3-aefe-34a70bcb4dc2",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1120,
+        624
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"invalid signature\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "a9111df9-db15-48a0-b935-829dde60f018",
+      "name": "Save booking result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        3136,
+        416
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "with up as (\n  update public.appointments a set status = $2, ghl_contact_id = nullif($3, ''), ghl_event_id = nullif($5, ''),\n    contact_is_new = coalesce(a.contact_is_new, false) or coalesce(nullif($4, '')::boolean, false)\n  where a.id = nullif($1, '')::bigint and a.status = 'creating' returning a.id),\nev as (\n  insert into public.tool_events (call_id, tool, args, result, status, reason, duration_ms)\n  values ($6, 'book_appointment', $7::jsonb, $8::jsonb, $9, nullif($10, ''), $11::int) returning id)\nselect (select id from ev)::text as event_row, ($1 = '' or exists (select 1 from up)) as appointment_saved",
+        "options": {
+          "queryReplacement": "={{ [$json.claimed_id, $json.appointment_status, $json.contact_id, $json.contact_is_new, $json.event_id, $('Check signature').first().json.call_id, JSON.stringify($('Check signature').first().json.args), JSON.stringify($json.log), $json.status, $json.reason, $json.duration_ms] }}"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "3736690a-d188-4771-9186-a95f615a34ca",
+      "name": "Answer: booking",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3360,
+        416
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($('Booking result').first().json.answer) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "b3155fe8-f978-42c2-8c32-00392db6b662",
+      "name": "Booking failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3584,
+        416
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ['error', 'unknown'].includes($('Booking result').first().json.status) || $('Save booking result').first().json.appointment_saved !== true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "5a6a4049-cdf4-4092-bae4-a625cc624ec1",
+      "name": "Report booking failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3808,
+        416
+      ],
+      "parameters": {
+        "errorType": "errorMessage",
+        "errorMessage": "={{ 'book_appointment: ' + ($('Booking result').first().json.reason || 'result was not saved') + ', call ' + $('Check signature').first().json.call_id }}"
+      }
+    },
+    {
+      "id": "c54a1df1-ffe4-4dd4-9655-8e848b1489b0",
+      "name": "Number known?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.phone || '' }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        }
+      }
+    },
+    {
+      "id": "000077c8-54a4-4cc7-8e1f-a579e6365c89",
+      "name": "GHL: find contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1568,
+        720
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 3000
+        },
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "locationId",
+              "value": "YOUR_GHL_LOCATION_ID"
+            },
+            {
+              "name": "number",
+              "value": "={{ $json.phone }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "sendQuery": true,
+        "url": "https://services.leadconnectorhq.com/contacts/search/duplicate"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "de82eedc-a6f9-4845-a3d1-dce7d7c20319",
+      "name": "Known contact?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1792,
+        720
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.body?.contact?.id || '' }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        }
+      }
+    },
+    {
+      "id": "cbcd0fdb-98d1-4887-b3a4-7ba28a4082a3",
+      "name": "GHL: contact visits",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2016,
+        640
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 3000
+        },
+        "sendHeaders": true,
+        "url": "={{ 'https://services.leadconnectorhq.com/contacts/' + $json.body.contact.id + '/appointments' }}"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "c56503f3-c1bc-4c56-a659-d13d3905e23f",
+      "name": "Upcoming visits",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        800
+      ],
+      "parameters": {
+        "jsCode": "// Only the number of the phone line opens someone's visits. A number said aloud is not accepted.\nconst req = $('Check signature').first().json;\nconst ran = name => $(name).isExecuted ? $(name).first().json : null;\nconst co = ran('GHL: find contact');\nconst ap = ran('GHL: contact visits');\nconst zone = 'America/Denver';\nconst contact = (co && co.body && co.body.contact) || {};\nconst finish = (status, reason, result, visits) => {\n  const list = visits || [];\n  const answer = { result, found: list.length > 0, appointments: list.map(v => ({ start_time: v.start, say: v.say })) };\n  const log = Object.assign({}, answer, { events: list.map(v => ({ id: v.id, start: v.start })), contact_id: contact.id || '' });\n  if (contact.id) log.email_on_file = !!contact.email;\n  return [{ json: { status, reason, answer, log, duration_ms: Date.now() - req.started_ms } }];\n};\nconst sorry = 'The calendar is not available right now. Do not say whether there is an appointment. Apologize and offer a callback.';\nconst none = 'No upcoming appointment was found for the number this caller is calling from. Offer to book a visit, or a callback if they are sure they have one.';\nif (!req.phone) return finish('refused', 'no_number', 'This call shows no phone number, so the appointment cannot be looked up. Offer a callback.');\nif (!co || co.statusCode !== 200) return finish('error', 'contact: ' + (co && co.statusCode ? 'answered ' + co.statusCode : 'no answer'), sorry);\nif (!contact.id) return finish('refused', 'not_found', none);\nif (!ap || ap.statusCode !== 200) return finish('error', 'visits: ' + (ap && ap.statusCode ? 'answered ' + ap.statusCode : 'no answer'), sorry);\nconst now = DateTime.now();\nconst visits = ((ap.body && ap.body.events) || [])\n  .filter(e => e.calendarId === 'YOUR_GHL_CALENDAR_ID' && !e.deleted && !['cancelled', 'noshow', 'invalid'].includes(String(e.appointmentStatus || '').toLowerCase()))\n  .map(e => ({ id: e.id, at: DateTime.fromISO(String(e.startTime || '').replace(' ', 'T'), { zone }) }))\n  .filter(v => v.at.isValid && v.at > now)\n  .sort((x, y) => x.at - y.at)\n  .slice(0, 5)\n  .map(v => ({ id: v.id, start: v.at.setZone(zone).toISO({ suppressMilliseconds: true }), say: v.at.setZone(zone).setLocale('en-US').toFormat(v.at.minute ? \"cccc, LLLL d 'at' h:mm a\" : \"cccc, LLLL d 'at' h a\") }));\nif (!visits.length) return finish('refused', 'not_found', none);\nif (visits.length === 1) return finish('success', '', 'Upcoming appointment: ' + visits[0].say + '.', visits);\nreturn finish('success', '', 'There are ' + visits.length + ' upcoming appointments: ' + visits.map(v => v.say).join('; ') + '. Ask which one the caller means.', visits);"
+      }
+    },
+    {
+      "id": "da461258-830d-4a22-b6e7-d03bbd99bee6",
+      "name": "Answer: visits",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2464,
+        800
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.answer) }}"
+      }
+    },
+    {
+      "id": "748d23bd-70d7-4d3e-bd70-f40096460894",
+      "name": "Log visit search",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2688,
+        800
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call_id, JSON.stringify($('Check signature').first().json.args), JSON.stringify($('Upcoming visits').first().json.log), $('Upcoming visits').first().json.status, $('Upcoming visits').first().json.reason, $('Upcoming visits').first().json.duration_ms] }}"
+        },
+        "query": "insert into public.tool_events (call_id, tool, args, result, status, reason, duration_ms) values ($1, 'find_appointment', $2::jsonb, $3::jsonb, $4, nullif($5, ''), $6::int) returning id, status, reason",
+        "resource": "database"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "a19aa002-d8c2-4be2-9383-e9484a390e07",
+      "name": "Visit search failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2912,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "error"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      }
+    },
+    {
+      "id": "59ec5c26-9b56-464a-a0a6-218684aaf83e",
+      "name": "Report visit search failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3136,
+        800
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'find_appointment: ' + $json.reason }}",
+        "errorType": "errorMessage"
+      }
+    },
+    {
+      "id": "9491ff09-0f60-4993-8ec4-054d95ed8679",
+      "name": "Visits of this call",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1344,
+        1104
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ [$json.call_id] }}"
+        },
+        "query": "select\n  coalesce((select t.result->'events' from public.tool_events t where t.call_id = $1 and t.tool = 'find_appointment' and t.status = 'success' order by t.id desc limit 1), '[]'::jsonb) as found,\n  coalesce((select jsonb_agg(jsonb_build_object('id', a.ghl_event_id, 'start', a.starts_at) order by a.id) from public.appointments a where a.call_id = $1 and a.ghl_event_id is not null), '[]'::jsonb) as booked,\n  coalesce((select jsonb_agg(jsonb_build_object('id', t.result->>'event_id', 'start', t.result->>'new_start') order by t.id) from public.tool_events t where t.call_id = $1 and t.tool = 'reschedule_appointment' and t.status = 'success'), '[]'::jsonb) as moved,\n  coalesce((select jsonb_agg(t.result->>'event_id' || '|' || (t.result->>'new_start')) from public.tool_events t where t.call_id = $1 and t.tool = 'reschedule_appointment' and t.reason = 'needs_confirmation' and t.created_at < now() - interval '4 seconds'), '[]'::jsonb) as read_back,\n  coalesce((select t.result->>'email_on_file' from public.tool_events t where t.call_id = $1 and t.result ? 'email_on_file' order by t.id desc limit 1), '') as email_on_file",
+        "resource": "database"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "cdea5571-3358-4989-a344-ead4e1531e2b",
+      "name": "Visit to move",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        1104
+      ],
+      "parameters": {
+        "jsCode": "// Moves only a visit that was found by the caller's number or booked in this same call,\n// and only after the new time was read back to the caller.\nconst a = $('Check signature').first().json.args || {};\nconst db = $input.first().json;\nconst zone = 'America/Denver';\nconst read = v => DateTime.fromISO(String(v || '').trim(), { zone }).setZone(zone);\nconst iso = d => d.toISO({ suppressMilliseconds: true });\nconst start = read(a.start_time);\nconst say = d => d.setLocale('en-US').toFormat(d.minute ? \"cccc, LLLL d 'at' h:mm a\" : \"cccc, LLLL d 'at' h a\");\nconst stop = (status, reason, result, extra) => [{ json: Object.assign({ move: false, status, reason, result, rescheduled: false, event_id: '', start: '', end: '', say: '', old_start: '', email_on_file: null }, extra || {}) }];\nif (!start.isValid || start <= DateTime.now()) return stop('refused', 'bad_time', 'Not moved yet. Use a start_time returned by check_availability.');\nif (!Array.isArray(db.found)) return stop('error', 'database did not answer', 'The appointment is not moved. Do not say it is. Call request_callback now, and only after it answers tell the caller that someone will call back.');\nconst visits = new Map();\nfor (const v of [...db.booked, ...db.found]) if (v.id) visits.set(v.id, read(v.start));\nconst moved = new Set();\nfor (const v of db.moved) if (v.id) { visits.set(v.id, read(v.start)); moved.add(v.id); }\nif (!visits.size) return stop('refused', 'not_looked_up', 'Not moved yet. Call find_appointment first.');\nconst mail = db.email_on_file === '' ? null : db.email_on_file === 'true';\nlet list = [...visits].map(([id, at]) => ({ id, at }));\nconst done = list.find(v => moved.has(v.id) && +v.at === +start);\nif (done) return stop('success', 'already_moved', 'Already moved to ' + say(start) + '. Do not move it again.', { rescheduled: true, event_id: done.id, start: iso(start), email_on_file: mail });\nif (list.length > 1) {\n  const cur = read(a.current_start_time);\n  const hit = cur.isValid ? list.filter(v => +v.at === +cur) : [];\n  if (hit.length !== 1) return stop('refused', 'which_appointment', 'Not moved yet. The caller has several appointments: ' + list.map(v => say(v.at)).join('; ') + '. Ask which one to move, then call this tool again with current_start_time.');\n  list = hit;\n}\nconst v = list[0];\nif (+v.at === +start) return stop('refused', 'same_time', 'Nothing to change: the appointment is already on ' + say(start) + '.');\nif (!db.read_back.includes(v.id + '|' + iso(start))) return stop('refused', 'needs_confirmation', 'Not moved yet. Read this to the caller, then stop and wait for the answer: \"To confirm: move your inspection from ' + say(v.at) + ' to ' + say(start) + '. Is that right?\" If the caller says yes, call this tool again with exactly the same details.', { event_id: v.id, start: iso(start), old_start: iso(v.at) });\nreturn [{ json: { move: true, status: '', reason: '', result: '', rescheduled: false, event_id: v.id, old_start: iso(v.at), start: iso(start), end: iso(start.plus({ minutes: 60 })), say: say(start), email_on_file: mail } }];"
+      }
+    },
+    {
+      "id": "e2b08b8b-343b-4cdb-a86b-e6f3e44e5fb1",
+      "name": "Ready to move?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1792,
+        1104
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.move }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      }
+    },
+    {
+      "id": "a048d97c-10ae-4ea2-8fcc-fd6affdfc27a",
+      "name": "GHL: move appointment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2016,
+        1024
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpHeaderAuth",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-04-15"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify({ calendarId: 'YOUR_GHL_CALENDAR_ID', startTime: $json.start, endTime: $json.end, toNotify: false }) }}",
+        "method": "PUT",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 3000
+        },
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "={{ 'https://services.leadconnectorhq.com/calendars/events/appointments/' + $json.event_id }}"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "607a1eb0-7d2a-420c-a375-a226ab5be107",
+      "name": "Move result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        1104
+      ],
+      "parameters": {
+        "jsCode": "const req = $('Check signature').first().json;\nconst d = $('Visit to move').first().json;\nconst res = $('GHL: move appointment').isExecuted ? $('GHL: move appointment').first().json : null;\nconst o = { status: d.status, reason: d.reason, result: d.result, rescheduled: d.rescheduled };\nif (d.move) {\n  const sorry = 'The new time is not confirmed. Do not say the visit is moved. Apologize and offer a callback.';\n  const code = res && res.statusCode;\n  if (code >= 200 && code < 300) {\n    o.status = 'success'; o.rescheduled = true;\n    o.result = 'Moved to ' + d.say + '.' + (d.email_on_file === true ? ' A confirmation will go to the email address on file.' : d.email_on_file === false ? ' There is no email address on file.' : '');\n  } else if (code >= 400 && code < 500) {\n    if (/slot/i.test(JSON.stringify(res.body || ''))) {\n      o.status = 'refused'; o.reason = 'slot_taken';\n      o.result = 'Not moved. ' + d.say + ' is not available, the old time is kept. Call check_availability again and offer new times.';\n    } else { o.status = 'error'; o.reason = 'move: answered ' + code; o.result = sorry; }\n  } else {\n    // Timeout or server error: the visit may already have the new time. Checked after the call.\n    o.status = 'unknown'; o.reason = 'move: ' + (code ? 'answered ' + code : 'no answer'); o.result = sorry;\n  }\n}\nconst answer = { result: o.result, rescheduled: o.rescheduled };\nif (o.rescheduled && d.email_on_file !== null) answer.email_on_file = d.email_on_file;\nconst log = Object.assign({}, answer, { event_id: d.event_id, old_start: d.old_start, new_start: d.start });\nreturn [{ json: { status: o.status, reason: o.reason, answer, log, saved_event_id: d.move && o.status === 'success' ? d.event_id : '', start: d.start, duration_ms: Date.now() - req.started_ms } }];"
+      }
+    },
+    {
+      "id": "acde5bc1-616f-402d-83c2-ef9a125fe904",
+      "name": "Save move result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2464,
+        1104
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ [$json.saved_event_id, $json.start, $('Check signature').first().json.call_id, JSON.stringify($('Check signature').first().json.args), JSON.stringify($json.log), $json.status, $json.reason, $json.duration_ms] }}"
+        },
+        "query": "with up as (\n  update public.appointments set starts_at = nullif($2, '')::timestamptz, status = 'rescheduled', rescheduled_by_call_id = $3\n  where $1 <> '' and ghl_event_id = $1 returning id),\nev as (\n  insert into public.tool_events (call_id, tool, args, result, status, reason, duration_ms)\n  values ($3, 'reschedule_appointment', $4::jsonb, $5::jsonb, $6, nullif($7, ''), $8::int) returning id)\nselect (select id from ev)::text as event_row, (select count(*) from up)::int as appointments_updated",
+        "resource": "database"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "b5ba4696-9a19-4581-ade1-38fd4d47ab48",
+      "name": "Answer: move",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2688,
+        1104
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($('Move result').first().json.answer) }}"
+      }
+    },
+    {
+      "id": "9120edbd-8bf6-4848-8eee-61dbc0948ec2",
+      "name": "Move failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2912,
+        1104
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ ['error', 'unknown'].includes($('Move result').first().json.status) || !$('Save move result').first().json.event_row }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        }
+      }
+    },
+    {
+      "id": "f3fbb57f-de82-4fe8-a3ee-81a0ec130f0a",
+      "name": "Report move failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3136,
+        1104
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'reschedule_appointment: ' + ($('Move result').first().json.reason || 'result was not saved') + ', call ' + $('Check signature').first().json.call_id }}",
+        "errorType": "errorMessage"
+      }
+    },
+    {
+      "id": "ee2a08f6-dcba-4e31-ae63-83952a99abbe",
+      "name": "Callback details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        1408
+      ],
+      "parameters": {
+        "jsCode": "const r = $input.first().json;\nconst a = r.args || {};\nconst text = (v, n) => String(v ?? '').replace(/\\s+/g, ' ').trim().slice(0, n);\n// A spoken number is used only when the line gives none.\nconst digits = text(a.phone_number, 40).replace(/[^0-9]/g, '');\nconst spoken = digits.length === 10 ? '+1' + digits : (digits.length === 11 && digits[0] === '1' ? '+' + digits : '');\nconst phone = r.phone || spoken;\nconst reason = text(a.reason, 500);\nconst missing = [];\nif (!reason) missing.push('the reason for the call');\nif (!phone) missing.push('a phone number to call back');\nreturn [{ json: { complete: missing.length === 0, missing, phone, spoken: !r.phone && !!spoken, name: text(a.name, 100), reason, urgency: /^urgent$/i.test(text(a.urgency, 20)) ? 'urgent' : 'normal' } }];"
+      }
+    },
+    {
+      "id": "0e9c9fa2-9687-49d7-89ac-7d89aa81c672",
+      "name": "Request complete?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        1408
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.complete }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      }
+    },
+    {
+      "id": "c87f25ca-2f5a-4d94-8d0e-407c75f44feb",
+      "name": "Save callback request",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1792,
+        1376
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call_id, $json.phone, $json.name, $json.reason, $json.urgency] }}"
+        },
+        "query": "with prev as (\n  select c.id, c.urgency, c.slack_ts, c.updated_at > now() - interval '10 seconds' as recent from public.callbacks c where c.call_id = $1),\nup as (\n  insert into public.callbacks as c (call_id, caller_number, name_heard, reason, urgency)\n  values ($1, $2, nullif($3, ''), $4, $5)\n  on conflict (call_id) do update set\n    name_heard = coalesce(excluded.name_heard, c.name_heard),\n    reason = case when c.slack_ts is null or (c.urgency = 'normal' and excluded.urgency = 'urgent') then excluded.reason else c.reason end,\n    urgency = case when excluded.urgency = 'urgent' then 'urgent' else c.urgency end\n  returning c.id)\nselect (select id from up)::text as callback_id,\n       coalesce((select slack_ts from prev), '') as prev_ts,\n       case when not exists (select 1 from prev) then 'new'\n            when $5 = 'urgent' and (select urgency from prev) = 'normal' then 'more_urgent'\n            when (select slack_ts from prev) is not null then 'already_sent'\n            when (select recent from prev) then 'running'\n            else 'retry' end as state",
+        "resource": "database"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "39e426fa-481f-49a5-8d22-10f648a7cdd6",
+      "name": "Tell the owner?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2016,
+        1376
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ !['already_sent', 'running'].includes($json.state || '') }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        }
+      }
+    },
+    {
+      "id": "64efed03-b996-4d38-988d-97a1693b52aa",
+      "name": "GHL: callback contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2240,
+        1312
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpHeaderAuth",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify({ locationId: 'YOUR_GHL_LOCATION_ID', phone: $('Callback details').first().json.phone }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 3000
+        },
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "68993346-c01d-4c5e-b51b-a931b21bd438",
+      "name": "Owner message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2464,
+        1312
+      ],
+      "parameters": {
+        "jsCode": "// The CRM may be down: the owner is told anyway.\nconst d = $('Callback details').first().json;\nconst s = $('Save callback request').first().json;\nconst res = $input.first().json;\nconst c = (res.body && res.body.contact) || {};\nconst esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst urgent = d.urgency === 'urgent';\nconst lines = [\n  urgent ? ':rotating_light: *Urgent: call back now*' : ':telephone_receiver: *Callback requested*',\n  '*Name:* ' + (d.name ? esc(d.name) : 'not given'),\n  '*Phone:* ' + d.phone + (d.spoken ? ' (said by the caller, not verified)' : ''),\n  '*Reason:* ' + esc(d.reason),\n  c.id ? '<https://app.gohighlevel.com/v2/location/YOUR_GHL_LOCATION_ID/contacts/detail/' + c.id + '|Open the contact>' : 'No link to the contact: the CRM did not answer.'\n];\nconst message = { channel: 'YOUR_SLACK_CHANNEL_ID', text: lines.join('\\n'), unfurl_links: false, unfurl_media: false };\nif (s.prev_ts) { message.thread_ts = s.prev_ts; message.reply_broadcast = true; }\nreturn [{ json: { message, contact_id: c.id || '', contact_is_new: c.id ? String(!!res.body.new) : '' } }];"
+      }
+    },
+    {
+      "id": "a3d21040-7c61-4d6e-9f39-f2e2ed61d2dc",
+      "name": "Slack: tell the owner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2688,
+        1312
+      ],
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.message) }}",
+        "method": "POST",
+        "nodeCredentialType": "slackApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 3000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://slack.com/api/chat.postMessage"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "id": "d1829f02-a72e-4aff-838a-31319da9d1b7",
+      "name": "Callback result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2912,
+        1408
+      ],
+      "parameters": {
+        "jsCode": "const req = $('Check signature').first().json;\nconst d = $('Callback details').first().json;\nconst ran = name => $(name).isExecuted ? $(name).first().json : null;\nconst s = ran('Save callback request');\nconst m = ran('Owner message');\nconst sl = ran('Slack: tell the owner');\nconst o = { status: 'success', reason: '', result: '', passed: true, alarm: '' };\nconst yes = 'The request is passed to the office. Tell the caller someone will call back' + (d.urgency === 'urgent' ? ' as soon as possible' : '') + '. Do not promise an exact time.';\nconst ts = sl && sl.body && sl.body.ok ? String(sl.body.ts) : '';\nif (!d.complete) {\n  o.status = 'refused'; o.reason = 'missing_details'; o.passed = false;\n  o.result = 'Not sent yet. Ask the caller for ' + d.missing.join(' and ') + ', then call this tool again.';\n} else if (s && ['already_sent', 'running'].includes(s.state)) {\n  o.reason = 'already_requested';\n  o.result = 'The request is already passed to the office. Do not send it again.';\n} else if (ts) {\n  o.result = yes;\n  if (!s || !s.callback_id) o.alarm = 'request is in Slack but not in the database';\n  else if (!m.contact_id) o.alarm = 'CRM contact was not created';\n} else {\n  const why = 'slack: ' + ((sl && sl.body && sl.body.error) || (sl && sl.statusCode ? 'answered ' + sl.statusCode : 'no answer'));\n  o.alarm = why; o.reason = why;\n  if (s && s.callback_id) o.result = yes;\n  else { o.status = 'error'; o.passed = false; o.result = 'The request could not be sent. Apologize and ask the caller to call again a little later.'; }\n}\nreturn [{ json: { status: o.status, reason: o.reason, alarm: o.alarm, answer: { result: o.result, passed: o.passed }, callback_id: (m && s && s.callback_id) || '', slack_ts: (s && s.prev_ts) || ts, contact_id: (m && m.contact_id) || '', contact_is_new: (m && m.contact_is_new) || '', duration_ms: Date.now() - req.started_ms } }];"
+      }
+    },
+    {
+      "id": "e7e03abc-63d8-4733-88a9-4e6a4a08a81a",
+      "name": "Save callback result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        3136,
+        1408
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ [$json.callback_id, $json.slack_ts, $json.contact_id, $json.contact_is_new, $('Check signature').first().json.call_id, JSON.stringify($('Check signature').first().json.args), JSON.stringify($json.answer), $json.status, $json.reason, $json.duration_ms] }}"
+        },
+        "query": "with up as (\n  update public.callbacks c set slack_ts = coalesce(nullif($2, ''), c.slack_ts), ghl_contact_id = coalesce(nullif($3, ''), c.ghl_contact_id),\n    contact_is_new = coalesce(c.contact_is_new, false) or coalesce(nullif($4, '')::boolean, false)\n  where c.id = nullif($1, '')::bigint returning c.id),\nev as (\n  insert into public.tool_events (call_id, tool, args, result, status, reason, duration_ms)\n  values ($5, 'request_callback', $6::jsonb, $7::jsonb, $8, nullif($9, ''), $10::int) returning id)\nselect (select id from ev)::text as event_row, ($1 = '' or exists (select 1 from up)) as callback_saved",
+        "resource": "database"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "e4ca28ce-1903-4770-a4e7-d30e8ddb91a5",
+      "name": "Answer: callback",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3360,
+        1408
+      ],
+      "parameters": {
+        "options": {
+          "responseCode": 200
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($('Callback result').first().json.answer) }}"
+      }
+    },
+    {
+      "id": "188c36aa-62f6-4098-9728-9bce4fc866b1",
+      "name": "Callback failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3584,
+        1408
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $('Callback result').first().json.alarm !== '' || $('Save callback result').first().json.callback_saved !== true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        }
+      }
+    },
+    {
+      "id": "d9216024-49b2-4b27-8a11-74a77166fb88",
+      "name": "Report callback failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3808,
+        1408
+      ],
+      "parameters": {
+        "errorMessage": "={{ 'request_callback: ' + ($('Callback result').first().json.alarm || 'result was not saved') + ', call ' + $('Check signature').first().json.call_id }}",
+        "errorType": "errorMessage"
+      }
+    },
+    {
+      "id": "364b107b-ead3-48cf-931d-f9ffba926070",
+      "name": "Is this ZIP covered?",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1792,
+        512
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "options": {
+          "queryReplacement": "={{ [$json.zip] }}"
+        },
+        "query": "select $1 <> '' and not public.in_service_area($1) as outside",
+        "resource": "database"
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Tool webhook": {
+      "main": [
+        [
+          {
+            "node": "Read request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read request": {
+      "main": [
+        [
+          {
+            "node": "Compute HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute HMAC": {
+      "main": [
+        [
+          {
+            "node": "Check signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Which tool?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Which tool?": {
+      "main": [
+        [
+          {
+            "node": "Day to search",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Booking details",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Number known?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Visits of this call",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback details",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond unknown tool",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Day to search": {
+      "main": [
+        [
+          {
+            "node": "GHL: free slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: free slots": {
+      "main": [
+        [
+          {
+            "node": "Choose up to three",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose up to three": {
+      "main": [
+        [
+          {
+            "node": "Answer: free times",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer: free times": {
+      "main": [
+        [
+          {
+            "node": "Log slot search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log slot search": {
+      "main": [
+        [
+          {
+            "node": "Calendar failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calendar failed?": {
+      "main": [
+        [
+          {
+            "node": "Report calendar failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking details": {
+      "main": [
+        [
+          {
+            "node": "Details complete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Details complete?": {
+      "main": [
+        [
+          {
+            "node": "Check ZIP and claim time",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is this ZIP covered?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check ZIP and claim time": {
+      "main": [
+        [
+          {
+            "node": "Time claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Time claimed?": {
+      "main": [
+        [
+          {
+            "node": "GHL: contact by phone",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Booking result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: contact by phone": {
+      "main": [
+        [
+          {
+            "node": "Contact found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contact found?": {
+      "main": [
+        [
+          {
+            "node": "GHL: create appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Booking result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: create appointment": {
+      "main": [
+        [
+          {
+            "node": "Booking result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking result": {
+      "main": [
+        [
+          {
+            "node": "Save booking result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save booking result": {
+      "main": [
+        [
+          {
+            "node": "Answer: booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer: booking": {
+      "main": [
+        [
+          {
+            "node": "Booking failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking failed?": {
+      "main": [
+        [
+          {
+            "node": "Report booking failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Number known?": {
+      "main": [
+        [
+          {
+            "node": "GHL: find contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Upcoming visits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: find contact": {
+      "main": [
+        [
+          {
+            "node": "Known contact?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known contact?": {
+      "main": [
+        [
+          {
+            "node": "GHL: contact visits",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Upcoming visits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: contact visits": {
+      "main": [
+        [
+          {
+            "node": "Upcoming visits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upcoming visits": {
+      "main": [
+        [
+          {
+            "node": "Answer: visits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer: visits": {
+      "main": [
+        [
+          {
+            "node": "Log visit search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log visit search": {
+      "main": [
+        [
+          {
+            "node": "Visit search failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visit search failed?": {
+      "main": [
+        [
+          {
+            "node": "Report visit search failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visits of this call": {
+      "main": [
+        [
+          {
+            "node": "Visit to move",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visit to move": {
+      "main": [
+        [
+          {
+            "node": "Ready to move?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ready to move?": {
+      "main": [
+        [
+          {
+            "node": "GHL: move appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Move result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: move appointment": {
+      "main": [
+        [
+          {
+            "node": "Move result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move result": {
+      "main": [
+        [
+          {
+            "node": "Save move result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save move result": {
+      "main": [
+        [
+          {
+            "node": "Answer: move",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer: move": {
+      "main": [
+        [
+          {
+            "node": "Move failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move failed?": {
+      "main": [
+        [
+          {
+            "node": "Report move failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Callback details": {
+      "main": [
+        [
+          {
+            "node": "Request complete?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request complete?": {
+      "main": [
+        [
+          {
+            "node": "Save callback request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save callback request": {
+      "main": [
+        [
+          {
+            "node": "Tell the owner?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tell the owner?": {
+      "main": [
+        [
+          {
+            "node": "GHL: callback contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Callback result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: callback contact": {
+      "main": [
+        [
+          {
+            "node": "Owner message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner message": {
+      "main": [
+        [
+          {
+            "node": "Slack: tell the owner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: tell the owner": {
+      "main": [
+        [
+          {
+            "node": "Callback result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Callback result": {
+      "main": [
+        [
+          {
+            "node": "Save callback result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save callback result": {
+      "main": [
+        [
+          {
+            "node": "Answer: callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer: callback": {
+      "main": [
+        [
+          {
+            "node": "Callback failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Callback failed?": {
+      "main": [
+        [
+          {
+            "node": "Report callback failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is this ZIP covered?": {
+      "main": [
+        [
+          {
+            "node": "Booking result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "YOUR_ERROR_ALERT_WORKFLOW_ID"
+  },
+  "active": false
+}

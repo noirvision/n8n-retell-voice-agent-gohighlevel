@@ -1,0 +1,94 @@
+{
+  "name": "Kestrel: error alert",
+  "nodes": [
+    {
+      "id": "8de1f1ff-b3c3-4fb4-9b5c-fee0fb4f52de",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "f7367e78-8aba-42ef-8eb8-d800a3280550",
+      "name": "Alert text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nconst e = j.execution || {};\nconst esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[ \\n]+/g, ' ').trim();\nconst inTrigger = (j.trigger && j.trigger.error) || null;\nconst step = e.lastNodeExecuted || (inTrigger && 'trigger') || 'unknown';\nconst error = (e.error && (e.error.message || e.error.description)) || (inTrigger && inTrigger.message) || 'no message';\n// A \"Report ...\" step only reports: the steps after it do not exist, there is nothing to continue.\nconst next = !/^Report /.test(step) ? 'The work stopped at this step. Fix the cause, open the execution and press Retry: it goes on from this step.'\n  : /letter/.test(error) ? 'Everything else is done. Fix the cause, then run *Kestrel: resend confirmation*.'\n  : 'The call was handled to the end, there is nothing to retry. Check the cause.';\nconst lines = [':rotating_light: *Workflow failed:* ' + esc((j.workflow || {}).name), '*Step:* ' + esc(step), '*Error:* ' + esc(error).slice(0, 500)];\nif (e.url) lines.push('<' + e.url + '|Open the execution>'); else if (e.id) lines.push('*Execution:* ' + e.id);\nlines.push(next);\nreturn [{ json: { message: { channel: 'YOUR_SLACK_CHANNEL_ID', text: lines.join('\\n'), unfurl_links: false, unfurl_media: false } } }];"
+      }
+    },
+    {
+      "id": "d260dbef-fead-4cfd-93dc-9a6a18ea1344",
+      "name": "Slack: alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.message) }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Alert text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert text": {
+      "main": [
+        [
+          {
+            "node": "Slack: alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

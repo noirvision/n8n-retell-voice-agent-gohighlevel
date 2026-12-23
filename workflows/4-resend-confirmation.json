@@ -1,0 +1,428 @@
+{
+  "name": "Kestrel: resend confirmation",
+  "nodes": [
+    {
+      "id": "3d73bd97-15ed-4c30-9494-950e212d1099",
+      "name": "Start by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c35ab002-c8b2-45e0-9f05-bff147d686b5",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        200,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "test_inbox",
+              "value": "YOUR_TEST_INBOX",
+              "type": "string"
+            },
+            {
+              "id": "s2",
+              "name": "letter_from",
+              "value": "Kestrel Ridge Roofing <onboarding@resend.dev>",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b3c0bb33-0949-482f-b4d2-1053139cde56",
+      "name": "Letters with an error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        400,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "select id::text as letter_id, ghl_event_id, starts_at, to_address, subject, body from public.emails where status = 'error' order by id",
+        "options": {}
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "50effb81-279e-4149-bd5f-800281303e92",
+      "name": "GHL: current visit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        600,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://services.leadconnectorhq.com/calendars/events/appointments/' + $json.ghl_event_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-04-15"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "135ac152-a88c-471a-b673-85d623247f91",
+      "name": "Same time as in the letter?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// The calendar decides: the visit may have been moved by a later call or by hand.\nconst letters = $('Letters with an error').all();\nreturn $input.all().map((i, n) => {\n  const l = letters[n].json;\n  const v = (i.json.body || {}).appointment || {};\n  const at = DateTime.fromISO(String(v.startTime || '').replace(' ', 'T'), { zone: 'America/Denver' });\n  const read = i.json.statusCode === 200 && at.isValid;\n  const gone = i.json.statusCode === 404 || (read && (v.deleted || ['cancelled', 'noshow', 'invalid'].includes(String(v.appointmentStatus || '').toLowerCase())));\n  const same = read && !gone && +at === +new Date(l.starts_at) && at > DateTime.now();\n  // No answer from the calendar: the letter stays as it is until the next run.\n  return { json: Object.assign({}, l, { action: same ? 'send' : read || gone ? 'stale' : 'leave' }), pairedItem: n };\n});"
+      }
+    },
+    {
+      "id": "98d2d8b1-47e7-4124-9c4a-c78324c0c5c6",
+      "name": "Still correct?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1000,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.action === 'send' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "0f14f1e9-4cd4-4f6c-a15a-38bf922a43ee",
+      "name": "Claim letter",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1200,
+        -100
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "update public.emails set status = 'sending', error = null where id = $1::bigint and status in ('pending', 'error') returning id::text as letter_id, call_id, ghl_event_id, to_address, subject, body",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.letter_id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "ce6de233-8314-42a2-b7dd-f88a9b065629",
+      "name": "Visit changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.action === 'stale' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "5fcb1a5b-539b-4b57-a3ee-9db2f1d5e017",
+      "name": "Mark stale",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1400,
+        200
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "update public.emails set status = 'stale' where id = $1::bigint and status = 'error' returning id::text as letter_id, status",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.letter_id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "62cb30f1-43a3-4a1e-adbc-d1aefa3e4162",
+      "name": "Resend: send letter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1400,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.resend.com/emails",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ 'kestrel-letter-' + $json.call_id + '-' + $json.ghl_event_id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from: $('Settings').first().json.letter_from, to: [$('Settings').first().json.test_inbox || $json.to_address], subject: ($('Settings').first().json.test_inbox ? '[for ' + $json.to_address + '] ' : '') + $json.subject, text: $json.body }) }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_RESEND_CREDENTIAL_ID",
+          "name": "Resend API"
+        }
+      }
+    },
+    {
+      "id": "a3d498eb-a46d-4c2c-a2b0-fc908592ac21",
+      "name": "Save letter status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1600,
+        -100
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "update public.emails set status = case when $2 <> '' then 'sent' else 'error' end, resend_id = nullif($2, ''), error = nullif($3, '')\nwhere id = $1::bigint and status = 'sending' returning id::text as letter_id, status, error",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('Claim letter').item.json.letter_id, $json.id || '', $json.id ? '' : String(($json.error && ($json.error.message || $json.error)) || 'no letter id in the answer').slice(0, 300)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Start by hand": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Letters with an error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Letters with an error": {
+      "main": [
+        [
+          {
+            "node": "GHL: current visit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: current visit": {
+      "main": [
+        [
+          {
+            "node": "Same time as in the letter?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Same time as in the letter?": {
+      "main": [
+        [
+          {
+            "node": "Still correct?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Still correct?": {
+      "main": [
+        [
+          {
+            "node": "Claim letter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Visit changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim letter": {
+      "main": [
+        [
+          {
+            "node": "Resend: send letter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Visit changed?": {
+      "main": [
+        [
+          {
+            "node": "Mark stale",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resend: send letter": {
+      "main": [
+        [
+          {
+            "node": "Save letter status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save letter status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "YOUR_ERROR_ALERT_WORKFLOW_ID"
+  },
+  "active": false
+}

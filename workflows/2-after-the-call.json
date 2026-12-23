@@ -1,0 +1,1686 @@
+{
+  "name": "Kestrel: after the call",
+  "nodes": [
+    {
+      "id": "b6908d1b-2b04-420f-9374-27e58e3a243a",
+      "name": "Call events webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kestrel-call-events",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "81fec5c8-0926-40c0-88a8-88da7a76203b",
+      "name": "Read event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Retell signs the raw body: header \"v={ms},d={hex}\", HMAC-SHA256(body + ms).\nconst started = Date.now();\nconst item = $input.first();\nconst buf = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst raw = buf.toString('utf8');\nconst header = String((item.json.headers || {})['x-retell-signature'] || '');\nconst m = header.match(/^v=([0-9]+),d=([0-9a-fA-F]+)$/);\nlet b = {};\ntry { b = JSON.parse(raw) || {}; } catch (e) {}\nconst c = b.call || {};\n// Only the listed fields go further: the event also carries access_token and public_log_url.\nconst call = {\n  call_id: String(c.call_id || ''), call_type: c.call_type, from_number: c.from_number,\n  start_timestamp: c.start_timestamp, end_timestamp: c.end_timestamp, disconnection_reason: c.disconnection_reason,\n  transcript: c.transcript, recording_url: c.recording_url,\n  call_cost: { combined_cost: (c.call_cost || {}).combined_cost },\n  call_analysis: c.call_analysis || {},\n  retell_llm_dynamic_variables: { user_number: (c.retell_llm_dynamic_variables || {}).user_number }\n};\nreturn [{ json: { started_ms: started, sent_ms: m ? Number(m[1]) : 0, expected: m ? m[2].toLowerCase() : '', signed_string: raw + (m ? m[1] : ''), event: String(b.event || ''), call } }];"
+      }
+    },
+    {
+      "id": "529ffdbf-7cab-4fa1-b51c-72210a7c167f",
+      "name": "Compute HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        400,
+        300
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signed_string }}",
+        "dataPropertyName": "computed",
+        "encoding": "hex"
+      },
+      "credentials": {
+        "crypto": {
+          "id": "YOUR_RETELL_WEBHOOK_KEY_CREDENTIAL_ID",
+          "name": "Retell webhook key"
+        }
+      }
+    },
+    {
+      "id": "68a4eca5-ecaf-49d9-8e9c-bb57abff907d",
+      "name": "Check signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nconst fresh = Math.abs(j.started_ms - j.sent_ms) <= 5 * 60 * 1000;\nreturn [{ json: { accepted: j.expected !== '' && j.computed === j.expected && fresh && j.call.call_id !== '', started_ms: j.started_ms, event: j.event, call: j.call } }];"
+      }
+    },
+    {
+      "id": "f3188431-613e-438c-b34b-89199815fdfe",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        800,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.accepted }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "1b915ece-e74d-4a49-a9e9-351cba526702",
+      "name": "Respond 204",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1000,
+        200
+      ],
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 204
+        }
+      }
+    },
+    {
+      "id": "51e195fe-71db-4df4-ae6f-a1fc07626e23",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1000,
+        500
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"error\":\"invalid signature\"}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "41a281ab-c350-485f-aa2b-85a1d61fa5b1",
+      "name": "Event we use?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ['call_ended', 'call_analyzed'].includes($('Check signature').first().json.event) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "133fa170-041f-443b-a214-6cc05e55161a",
+      "name": "Store event and call",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1400,
+        200
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "with ev as (\n  insert into public.webhook_events (call_id, event_type) values ($1, $2) on conflict do nothing returning id)\nselect exists (select 1 from ev) as first_time,\n       case when exists (select 1 from ev) then (select s.call_id from public.save_call($2, $3::jsonb) s) end as saved",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call.call_id, $('Check signature').first().json.event, JSON.stringify($('Check signature').first().json.call)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "683923cc-d614-4db1-8c06-8177aba0db2f",
+      "name": "First call_analyzed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1600,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.first_time === true && $('Check signature').first().json.event === 'call_analyzed' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d466eaa5-429a-4067-a6af-687ad17077ce",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1800,
+        100
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "test_inbox",
+              "value": "YOUR_TEST_INBOX",
+              "type": "string"
+            },
+            {
+              "id": "s2",
+              "name": "letter_from",
+              "value": "Kestrel Ridge Roofing <onboarding@resend.dev>",
+              "type": "string"
+            },
+            {
+              "id": "s3",
+              "name": "slack_channel",
+              "value": "YOUR_SLACK_CHANNEL_ID",
+              "type": "string"
+            },
+            {
+              "id": "s4",
+              "name": "location_id",
+              "value": "YOUR_GHL_LOCATION_ID",
+              "type": "string"
+            },
+            {
+              "id": "s5",
+              "name": "calendar_id",
+              "value": "YOUR_GHL_CALENDAR_ID",
+              "type": "string"
+            },
+            {
+              "id": "s6",
+              "name": "pipeline_id",
+              "value": "YOUR_GHL_PIPELINE_ID",
+              "type": "string"
+            },
+            {
+              "id": "s7",
+              "name": "stage_callback",
+              "value": "YOUR_GHL_STAGE_CALLBACK_ID",
+              "type": "string"
+            },
+            {
+              "id": "s8",
+              "name": "stage_booked",
+              "value": "YOUR_GHL_STAGE_BOOKED_ID",
+              "type": "string"
+            },
+            {
+              "id": "s9",
+              "name": "zone",
+              "value": "America/Denver",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "54610cdb-2fb1-4635-9971-2e93082f3ee1",
+      "name": "Outcome and facts",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2000,
+        100
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "with c as materialized (select * from public.set_call_outcome($1)),\nown as (\n  select a.* from public.appointments a\n  where a.call_id = $1 and a.status in ('booked', 'rescheduled') order by a.id desc limit 1),\nmoved as (\n  select t.result->>'event_id' as event_id, (t.result->>'new_start')::timestamptz as starts_at\n  from public.tool_events t\n  where t.call_id = $1 and t.tool = 'reschedule_appointment' and t.status = 'success' order by t.id desc limit 1),\nmoved_visit as (\n  select m.event_id, m.starts_at, a.street_address, a.zip, a.ghl_contact_id\n  from moved m left join public.appointments a on a.ghl_event_id = m.event_id),\nvisit as (\n  select ghl_event_id as event_id, starts_at, street_address, zip, ghl_contact_id from own\n  union all\n  select * from moved_visit where not exists (select 1 from own))\nselect\n  jsonb_build_object('call_id', c.call_id, 'number', c.caller_number, 'started_at', c.started_at, 'summary', c.summary,\n    'transcript', c.transcript, 'email_heard', c.email_heard, 'outcome', c.outcome) as call,\n  (select jsonb_build_object('event_id', v.event_id, 'starts_at', v.starts_at, 'street', v.street_address, 'zip', v.zip,\n     'city', (select z.city from public.service_zips z where z.zip = v.zip)) from visit v) as visit,\n  (select jsonb_build_object('number', b.caller_number, 'urgency', b.urgency, 'reason', b.reason, 'slack_ts', b.slack_ts)\n     from public.callbacks b where b.call_id = $1) as callback,\n  exists (select 1 from public.tool_events t where t.call_id = $1 and t.tool = 'request_callback' and t.status = 'success') as callback_passed,\n  (select coalesce(jsonb_agg(distinct jsonb_build_object('start', coalesce(t.result->>'new_start', t.args->>'start_time'))), '[]'::jsonb)\n     from public.tool_events t where t.call_id = $1 and t.status = 'unknown') as unknown,\n  coalesce((select v.ghl_contact_id from visit v),\n           (select a.ghl_contact_id from public.appointments a where a.call_id = $1 and a.ghl_contact_id is not null order by a.id desc limit 1),\n           (select b.ghl_contact_id from public.callbacks b where b.call_id = $1),\n           (select nullif(t.result->>'contact_id', '') from public.tool_events t where t.call_id = $1 and t.tool = 'find_appointment' order by t.id desc limit 1),\n           '') as contact_id,\n  coalesce((select a.name_heard from public.appointments a where a.call_id = $1 and a.name_heard is not null order by a.id desc limit 1),\n           (select b.name_heard from public.callbacks b where b.call_id = $1), '') as name_heard\nfrom c",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call.call_id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "30353e82-5a7a-43c0-a912-2a1f86a3a2f1",
+      "name": "Contact known?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.contact_id !== '' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "d786f3b5-ac1b-4817-adeb-78efc4c3aa23",
+      "name": "GHL: read contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2400,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://services.leadconnectorhq.com/contacts/' + $json.contact_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "98af0dda-bda3-4ed5-bc14-6057cc2695f3",
+      "name": "Calendar state unknown?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2600,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Outcome and facts').first().json.unknown.length > 0 && $('Outcome and facts').first().json.contact_id !== '' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "50855268-d1ee-4a24-8f7c-bc2805af8502",
+      "name": "GHL: contact visits",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2800,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://services.leadconnectorhq.com/contacts/' + $('Outcome and facts').first().json.contact_id + '/appointments' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "91f8e44c-14ab-4ec9-8dd1-832971574f4e",
+      "name": "Plan the work",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3000,
+        100
+      ],
+      "parameters": {
+        "jsCode": "const f = $('Outcome and facts').first().json;\nconst s = $('Settings').first().json;\nconst ran = name => $(name).isExecuted ? $(name).first().json : null;\nconst say = iso => { const d = DateTime.fromISO(String(iso || ''), { zone: s.zone }); return d.isValid ? d.setLocale('en-US').toFormat(d.minute ? \"cccc, LLLL d 'at' h:mm a\" : \"cccc, LLLL d 'at' h a\") : ''; };\nconst outcome = f.call.outcome;\n\n// CRM contact. It is read again here, so the letter goes to the address stored now.\nconst res = ran('GHL: read contact') || ran('GHL: create missing contact');\nconst contact = (res && res.statusCode >= 200 && res.statusCode < 300 && res.body && res.body.contact) || null;\nconst contact_id = f.contact_id || (contact && contact.id) || '';\nconst title = t => String(t || '').trim().replace(/(^|[ '-])([a-z])/g, (x, a, b) => a + b.toUpperCase());\nconst first = contact ? title(contact.firstNameRaw || contact.firstName) : '';\nconst last = contact ? title(contact.lastNameRaw || contact.lastName) : '';\nconst stored = (first + ' ' + last).trim();\nconst heard = String(f.name_heard || '').trim();\nconst name = stored || heard;\nconst email = contact ? String(contact.email || '').trim() : '';\n\n// Did the agent promise a callback that nobody was asked for? Only the agent's own sentences count.\nlet who = '';\nconst agent = String(f.call.transcript || '').split('\\n').map(line => {\n  const m = line.match(/^(Agent|User): ?(.*)$/);\n  if (m) who = m[1];\n  return who === 'Agent' ? (m ? m[2] : line) : '';\n}).join(' ').replace(/[\\u2018\\u2019]/g, \"'\").toLowerCase();\nconst promises = [\n  /(someone|somebody|we|they|i|office|team|roofer|manager|owner|colleague|specialist)('ll| will|'re going to| is going to| are going to) .{0,60}(call|phone|ring|contact|reach out|get back|be in touch)/,\n  /(you'll|you will|you can|you should|please) .{0,30}(get a call|receive a call|hear from|expect a call|expect a callback|hear back)/,\n  /(have|ask|get) (someone|somebody|the office|our office|our team|a roofer|the team).{0,30}(call|contact|reach|get back)/\n];\nconst promised = (agent.match(/[^.?!]+[.?!]*/g) || []).find(x => !x.trim().endsWith('?') && !/(if you|would you|do you want|will not|won't)/.test(x) && promises.some(p => p.test(x)));\nconst broken_promise = promised && !f.callback_passed ? promised.trim() : '';\n\n// Attempts whose result never came back from the calendar.\nconst vis = ran('GHL: contact visits');\nconst events = vis && vis.statusCode === 200 ? (vis.body.events || []).filter(e => !e.deleted && String(e.appointmentStatus).toLowerCase() !== 'cancelled') : null;\nconst unclear = (f.unknown || []).map(u => {\n  const at = DateTime.fromISO(String(u.start || ''), { zone: s.zone });\n  const there = events && events.some(e => +DateTime.fromISO(String(e.startTime || '').replace(' ', 'T'), { zone: s.zone }) === +at);\n  return (say(u.start) || 'unknown time') + ': ' + (!events ? 'check the calendar by hand, it could not be read' : there ? 'the visit IS in the calendar' : 'the visit is NOT in the calendar');\n});\n\n// Letter.\nconst visit = f.visit;\nconst done = ['booked', 'rescheduled'].includes(outcome) && !!visit;\nconst letter = { needed: false, problem: '', event_id: '', kind: '', starts_at: '', to: '', subject: '', body: '' };\nif (done) {\n  if (unclear.length) letter.problem = 'not sent: one attempt has an unknown result';\n  else if (!contact) letter.problem = 'not sent: the CRM did not answer';\n  else if (email) {\n    const moved = outcome === 'rescheduled';\n    const where = visit.street ? visit.street + ', ' + (visit.city ? visit.city + ', CO ' : '') + (visit.zip || '') : '';\n    letter.needed = true;\n    letter.event_id = visit.event_id; letter.kind = moved ? 'reschedule' : 'confirmation'; letter.starts_at = visit.starts_at; letter.to = email;\n    const day = DateTime.fromISO(visit.starts_at, { zone: s.zone }).setLocale('en-US').toFormat('cccc, LLLL d');\n    letter.subject = moved ? 'Your roof inspection is moved to ' + day : 'Your roof inspection is confirmed for ' + day;\n    letter.body = ['Hi' + (first ? ' ' + first : '') + ',', '',\n      moved ? 'Your free roof inspection has a new time.' : 'Your free roof inspection is confirmed.', '',\n      (moved ? 'New time: ' : 'When: ') + say(visit.starts_at), where ? 'Where: ' + where : null, '',\n      'Our roofer will check the roof and give you a written estimate. The visit takes about an hour. Please make sure someone is home to let us in.', '',\n      'Need a different time? Call us and we will move it.', '', 'Kestrel Ridge Roofing'].filter(x => x !== null).join('\\n');\n  }\n}\nconst crm = !!contact_id && ['booked', 'rescheduled', 'callback_requested'].includes(outcome);\nreturn [{ json: {\n  outcome, name, heard, email, contact_id, contact_read: !!contact,\n  save_name: crm && !!contact && !stored && !!heard,\n  visit_say: visit ? say(visit.starts_at) : '', visit_where: visit && visit.street ? visit.street + ', ' + (visit.zip || '') : '',\n  broken_promise, unclear, letter, crm, deal: crm && outcome !== 'rescheduled'\n} }];"
+      }
+    },
+    {
+      "id": "206eeb5a-325b-4dfd-9d8d-83ef860f21ff",
+      "name": "Letter needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3200,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.letter.needed }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "6902926a-f694-4cb1-8e5f-2343f8ce9a46",
+      "name": "Claim letter",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        3400,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "with claimed as (\n  insert into public.emails as e (call_id, ghl_event_id, kind, starts_at, to_address, subject, body, status)\n  values ($1, $2, $3, $4::timestamptz, $5, $6, $7, 'sending')\n  on conflict (call_id, ghl_event_id) do update set status = 'sending', error = null where e.status in ('pending', 'error')\n  returning e.id)\nselect coalesce((select id from claimed)::text, '') as letter_id",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call.call_id, $json.letter.event_id, $json.letter.kind, $json.letter.starts_at, $json.letter.to, $json.letter.subject, $json.letter.body] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "e90fda39-8ce6-4af3-b290-0c940eec7ab0",
+      "name": "Owner summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4200,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const f = $('Outcome and facts').first().json;\nconst p = $('Plan the work').first().json;\nconst s = $('Settings').first().json;\nconst ran = name => $(name).isExecuted ? $(name).first().json : null;\nconst esc = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst clip = (t, n) => { const x = String(t || '').replace(/[ \\n]+/g, ' ').trim(); return x.length > n ? x.slice(0, n - 1).trim() + '…' : x; };\nconst cb = f.callback;\nconst heads = {\n  booked: ':white_check_mark: *Inspection booked*', rescheduled: ':calendar: *Inspection moved*',\n  callback_requested: ':memo: *Call summary: callback requested*', out_of_area: ':round_pushpin: *Outside the service area, not booked*',\n  question_only: ':speech_balloon: *Question answered, nothing booked*', not_relevant: ':no_entry_sign: *Not a customer call*',\n  incomplete: ':warning: *Call ended without a result*', undetermined: ':grey_question: *Outcome is not clear*'\n};\nconst phone = f.call.number || (cb && cb.number) || '';\nconst lines = [heads[p.outcome]];\nif (p.broken_promise) lines.unshift(':rotating_light: *Call this person back.* The agent promised a call, but no request was saved: \"' + esc(clip(p.broken_promise, 160)) + '\"');\nlines.push('*Name:* ' + (p.name ? esc(p.name) : 'not given'));\nlines.push('*Phone:* ' + (phone || 'not shown'));\nif (p.visit_say && ['booked', 'rescheduled'].includes(p.outcome)) lines.push('*Visit:* ' + p.visit_say + (p.visit_where ? ', ' + esc(p.visit_where) : ''));\nfor (const u of p.unclear) lines.push(':warning: *The calendar did not answer.* ' + esc(u));\nlines.push('*Summary:* ' + (esc(clip(f.call.summary, 320)) || 'none'));\n\nconst saved = ran('Save letter status');\nconst heardMail = f.call.email_heard ? ' The caller gave ' + esc(f.call.email_heard) + ' (not verified).' : '';\nlet letter = '';\nif (['booked', 'rescheduled'].includes(p.outcome)) {\n  if (saved) letter = saved.status === 'sent' ? 'confirmation sent' : ':warning: confirmation NOT sent, ' + esc(clip(saved.error, 160));\n  else if (p.letter.needed) letter = ':warning: this letter was already being sent, check the emails table';\n  else if (p.letter.problem) letter = ':warning: confirmation ' + p.letter.problem;\n  else letter = 'none on file, no confirmation sent.' + (heardMail || ' The caller did not give one.');\n} else if (heardMail) letter = heardMail.trim();\nif (letter) lines.push('*Email:* ' + letter);\nif (p.contact_id) lines.push('<https://app.gohighlevel.com/v2/location/' + s.location_id + '/contacts/detail/' + p.contact_id + '|Open the contact>');\n\nconst message = { channel: s.slack_channel, text: lines.join('\\n'), unfurl_links: false, unfurl_media: false };\nif (cb && cb.slack_ts) { message.thread_ts = cb.slack_ts; if (p.outcome !== 'callback_requested') message.reply_broadcast = true; }\nconst letter_failed = p.letter.problem || (p.letter.needed && !(saved && saved.status === 'sent') ? (saved && saved.error) || 'letter was not claimed' : '');\nreturn [{ json: { tell: p.outcome !== 'not_relevant' || !!p.broken_promise, message, letter_failed } }];"
+      }
+    },
+    {
+      "id": "8783274d-3616-49ed-90b4-6a5805887852",
+      "name": "Letter claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3600,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.letter_id !== '' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "78d19ceb-49bf-4964-969e-06c787aa75e6",
+      "name": "Resend: send letter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3800,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.resend.com/emails",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ 'kestrel-letter-' + $('Check signature').first().json.call.call_id + '-' + $('Plan the work').first().json.letter.event_id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ from: $('Settings').first().json.letter_from, to: [$('Settings').first().json.test_inbox || $('Plan the work').first().json.letter.to], subject: ($('Settings').first().json.test_inbox ? '[for ' + $('Plan the work').first().json.letter.to + '] ' : '') + $('Plan the work').first().json.letter.subject, text: $('Plan the work').first().json.letter.body }) }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_RESEND_CREDENTIAL_ID",
+          "name": "Resend API"
+        }
+      }
+    },
+    {
+      "id": "7a4848c5-2864-46bf-9331-2c5de148d030",
+      "name": "Save letter status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        4000,
+        0
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "update public.emails set status = case when $2 <> '' then 'sent' else 'error' end, resend_id = nullif($2, ''), error = nullif($3, '')\nwhere id = $1::bigint and status = 'sending' returning id::text as letter_id, status, error",
+        "options": {
+          "queryReplacement": "={{ [$('Claim letter').first().json.letter_id, $json.id || '', $json.id ? '' : String(($json.error && ($json.error.message || $json.error)) || 'no letter id in the answer').slice(0, 300)] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "8a2d76ff-0564-427d-bcf0-88573a84058b",
+      "name": "Tell the owner?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4400,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.tell }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "6483863e-f80b-45f2-922f-7848ea4d6b80",
+      "name": "Slack: call summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4600,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.message) }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "Slack"
+        }
+      }
+    },
+    {
+      "id": "557a5d96-7cd9-4fdd-817b-98df3540723e",
+      "name": "Save result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        4800,
+        200
+      ],
+      "parameters": {
+        "resource": "database",
+        "operation": "executeQuery",
+        "query": "with up as (\n  update public.calls set ghl_contact_id = nullif($2, '') where call_id = $1 returning call_id),\nev as (\n  insert into public.events (call_id, type, data) values ($1, 'call_processed', $3::jsonb) returning id)\nselect exists (select 1 from up) as call_saved, (select id from ev)::text as event_row",
+        "options": {
+          "queryReplacement": "={{ [$('Check signature').first().json.call.call_id, $('Plan the work').first().json.contact_id, JSON.stringify({ outcome: $('Plan the work').first().json.outcome, broken_promise: $('Plan the work').first().json.broken_promise, unclear: $('Plan the work').first().json.unclear, letter: $('Save letter status').isExecuted ? $('Save letter status').first().json.status : '', slack: $('Slack: call summary').isExecuted ? (($('Slack: call summary').first().json.body || {}).ok === true ? 'sent' : 'failed') : 'not needed', ms: Date.now() - $('Check signature').first().json.started_ms })] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "YOUR_POSTGRES_CREDENTIAL_ID",
+          "name": "Supabase voice_app"
+        }
+      }
+    },
+    {
+      "id": "fcb49ac1-ad71-43c4-a79f-424b517b5029",
+      "name": "CRM work?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5000,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Plan the work').first().json.crm }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "3318772f-1514-429a-b8e3-893d4e7776c6",
+      "name": "Contact without a name?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5200,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Plan the work').first().json.save_name }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "a1482202-ddd5-4d87-b1aa-e5388b265868",
+      "name": "Something not sent?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6600,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Owner summary').first().json.letter_failed !== '' || ($('Slack: call summary').isExecuted && ($('Slack: call summary').first().json.body || {}).ok !== true) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f49103b3-5abc-4d75-98d8-2e0260cf8492",
+      "name": "GHL: save name",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        5400,
+        0
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ 'https://services.leadconnectorhq.com/contacts/' + $('Plan the work').first().json.contact_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ firstName: $('Plan the work').first().json.heard.split(' ')[0], lastName: $('Plan the work').first().json.heard.split(' ').slice(1).join(' ') }) }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "d7852f91-5e1e-444a-89c7-1184e3a1d7de",
+      "name": "Deal needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5600,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Plan the work').first().json.deal }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "106986cf-650d-4cbf-a66c-ccce489bc8a3",
+      "name": "GHL: deals of the contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        5800,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://services.leadconnectorhq.com/opportunities/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "location_id",
+              "value": "={{ $('Settings').first().json.location_id }}"
+            },
+            {
+              "name": "pipeline_id",
+              "value": "={{ $('Settings').first().json.pipeline_id }}"
+            },
+            {
+              "name": "contact_id",
+              "value": "={{ $('Plan the work').first().json.contact_id }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "78619f79-7c7f-413e-a171-9d721389fbd7",
+      "name": "GHL: add note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        6400,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/notes/",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "locationId",
+              "value": "={{ $('Settings').first().json.location_id }}"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "v3"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ body: [({ booked: 'Phone call: inspection booked for ', rescheduled: 'Phone call: inspection moved to ', callback_requested: 'Phone call: callback requested' })[$('Plan the work').first().json.outcome] + ($('Plan the work').first().json.outcome === 'callback_requested' ? '' : $('Plan the work').first().json.visit_say), $('Outcome and facts').first().json.call.summary || ''].join('\\n'), relations: [{ objectKey: 'contact', recordId: $('Plan the work').first().json.contact_id }] }) }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "5918340b-5fbe-4331-a911-2a7ca2715455",
+      "name": "New or moves forward?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        6000,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ ($json.opportunities || []).length === 0 || ($('Plan the work').first().json.outcome === 'booked' && $json.opportunities.every(o => o.pipelineStageId === $('Settings').first().json.stage_callback)) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "32f1dccf-186f-4f83-9016-798062307e3b",
+      "name": "GHL: save deal",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        6200,
+        -100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://services.leadconnectorhq.com/opportunities/upsert",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ locationId: $('Settings').first().json.location_id, pipelineId: $('Settings').first().json.pipeline_id, contactId: $('Plan the work').first().json.contact_id, name: ($('Plan the work').first().json.name || $('Outcome and facts').first().json.call.number || 'Caller') + ': roof inspection', status: 'open', pipelineStageId: $('Plan the work').first().json.outcome === 'booked' ? $('Settings').first().json.stage_booked : $('Settings').first().json.stage_callback }) }}",
+        "options": {
+          "timeout": 8000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    },
+    {
+      "id": "2a9df031-632a-4bef-8c2b-ce717565854e",
+      "name": "Report what was not sent",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        6800,
+        100
+      ],
+      "parameters": {
+        "errorType": "errorMessage",
+        "errorMessage": "={{ 'after the call: ' + [$('Owner summary').first().json.letter_failed ? 'letter ' + $('Owner summary').first().json.letter_failed : '', $('Slack: call summary').isExecuted && ($('Slack: call summary').first().json.body || {}).ok !== true ? 'Slack summary: ' + (($('Slack: call summary').first().json.body || {}).error || 'no answer') : ''].filter(x => x).join('; ') + ', call ' + $('Check signature').first().json.call.call_id }}"
+      }
+    },
+    {
+      "id": "9b244919-2f51-4f93-af5c-a1b205718a13",
+      "name": "Contact missed in the call?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        240
+      ],
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.call.outcome === 'callback_requested' && !!($json.callback && $json.callback.number) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          }
+        }
+      }
+    },
+    {
+      "id": "50e7a40d-b065-43fe-a355-a7995a619a9a",
+      "name": "GHL: create missing contact",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2600,
+        300
+      ],
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpHeaderAuth",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Version",
+              "value": "2021-07-28"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify({ locationId: $('Settings').first().json.location_id, phone: $json.callback.number }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 8000
+        },
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "https://services.leadconnectorhq.com/contacts/upsert"
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_GHL_CREDENTIAL_ID",
+          "name": "GoHighLevel API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Call events webhook": {
+      "main": [
+        [
+          {
+            "node": "Read event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read event": {
+      "main": [
+        [
+          {
+            "node": "Compute HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute HMAC": {
+      "main": [
+        [
+          {
+            "node": "Check signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 204",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 204": {
+      "main": [
+        [
+          {
+            "node": "Event we use?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Event we use?": {
+      "main": [
+        [
+          {
+            "node": "Store event and call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store event and call": {
+      "main": [
+        [
+          {
+            "node": "First call_analyzed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "First call_analyzed?": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Outcome and facts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outcome and facts": {
+      "main": [
+        [
+          {
+            "node": "Contact known?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contact known?": {
+      "main": [
+        [
+          {
+            "node": "GHL: read contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Contact missed in the call?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: read contact": {
+      "main": [
+        [
+          {
+            "node": "Calendar state unknown?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calendar state unknown?": {
+      "main": [
+        [
+          {
+            "node": "GHL: contact visits",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Plan the work",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: contact visits": {
+      "main": [
+        [
+          {
+            "node": "Plan the work",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan the work": {
+      "main": [
+        [
+          {
+            "node": "Letter needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Letter needed?": {
+      "main": [
+        [
+          {
+            "node": "Claim letter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Owner summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim letter": {
+      "main": [
+        [
+          {
+            "node": "Letter claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Owner summary": {
+      "main": [
+        [
+          {
+            "node": "Tell the owner?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Letter claimed?": {
+      "main": [
+        [
+          {
+            "node": "Resend: send letter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Owner summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resend: send letter": {
+      "main": [
+        [
+          {
+            "node": "Save letter status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save letter status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save letter status": {
+      "main": [
+        [
+          {
+            "node": "Owner summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tell the owner?": {
+      "main": [
+        [
+          {
+            "node": "Slack: call summary",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Save result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: call summary": {
+      "main": [
+        [
+          {
+            "node": "Save result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save result": {
+      "main": [
+        [
+          {
+            "node": "CRM work?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRM work?": {
+      "main": [
+        [
+          {
+            "node": "Contact without a name?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Something not sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contact without a name?": {
+      "main": [
+        [
+          {
+            "node": "GHL: save name",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Deal needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Something not sent?": {
+      "main": [
+        [
+          {
+            "node": "Report what was not sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: save name": {
+      "main": [
+        [
+          {
+            "node": "Deal needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deal needed?": {
+      "main": [
+        [
+          {
+            "node": "GHL: deals of the contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL: add note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: deals of the contact": {
+      "main": [
+        [
+          {
+            "node": "New or moves forward?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: add note": {
+      "main": [
+        [
+          {
+            "node": "Something not sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "New or moves forward?": {
+      "main": [
+        [
+          {
+            "node": "GHL: save deal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GHL: add note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: save deal": {
+      "main": [
+        [
+          {
+            "node": "GHL: add note",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contact missed in the call?": {
+      "main": [
+        [
+          {
+            "node": "GHL: create missing contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Calendar state unknown?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GHL: create missing contact": {
+      "main": [
+        [
+          {
+            "node": "Calendar state unknown?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "YOUR_ERROR_ALERT_WORKFLOW_ID"
+  },
+  "active": false
+}

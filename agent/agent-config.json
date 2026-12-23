@@ -1,0 +1,197 @@
+{
+  "note": "Settings to enter in the Retell dashboard. This is a readable description, not an import file.",
+  "agent_name": "Nora",
+  "type": "single prompt",
+  "model": "GPT 5.6 Luna",
+  "voice": "Cimo",
+  "language": "English (US)",
+  "begin_message": "Thanks for calling Kestrel Ridge Roofing, this is Nora. This call is recorded. How can I help?",
+  "webhook": {
+    "url": "https://YOUR_N8N_HOST/webhook/kestrel-call-events",
+    "events": [
+      "call_ended",
+      "call_analyzed"
+    ],
+    "timeout_seconds": 5
+  },
+  "custom_functions": {
+    "url": "https://YOUR_N8N_HOST/webhook/kestrel-tools",
+    "timeout_seconds": 10,
+    "retries": 0,
+    "functions": [
+      {
+        "name": "check_availability",
+        "description": "Finds free roof inspection times in the company calendar. Call it before you offer any time, and again when a time turns out to be taken. Returns up to three times with their start_time values.",
+        "spoken_while_waiting": "Let me check the calendar.",
+        "parameters": [
+          {
+            "name": "date",
+            "type": "string",
+            "required": true,
+            "description": "Day the caller asked for, YYYY-MM-DD. Empty string if the caller has no preference."
+          },
+          {
+            "name": "time",
+            "type": "string",
+            "required": true,
+            "description": "Time the caller asked for, 24-hour HH:MM, for example 09:00. Empty string if none."
+          },
+          {
+            "name": "caller_number",
+            "type": "string",
+            "required": true,
+            "value": "{{user_number}}"
+          }
+        ]
+      },
+      {
+        "name": "book_appointment",
+        "description": "Books a roof inspection. The first call books nothing and returns a sentence to read to the caller; after their yes, call again with the same details to book. To check the area, send the ZIP alone.",
+        "spoken_while_waiting": "One moment, please.",
+        "parameters": [
+          {
+            "name": "start_time",
+            "type": "string",
+            "required": false,
+            "description": "The start_time value of the chosen slot, copied exactly from check_availability."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "required": false,
+            "description": "Caller's full name."
+          },
+          {
+            "name": "street_address",
+            "type": "string",
+            "required": false,
+            "description": "House number and street of the property."
+          },
+          {
+            "name": "zip",
+            "type": "string",
+            "required": true,
+            "description": "Five-digit ZIP code of the property, digits only."
+          },
+          {
+            "name": "roof_issue",
+            "type": "string",
+            "required": false,
+            "description": "What is wrong with the roof, in a few words."
+          },
+          {
+            "name": "phone_number",
+            "type": "string",
+            "required": false,
+            "description": "Only if the tool asked for a phone number: the number the caller gave. Otherwise an empty string."
+          },
+          {
+            "name": "caller_number",
+            "type": "string",
+            "required": true,
+            "value": "{{user_number}}"
+          }
+        ]
+      },
+      {
+        "name": "find_appointment",
+        "description": "Finds the upcoming roof inspection of this caller by the number they are calling from. Call it when the caller wants to move a visit or asks when it is.",
+        "spoken_while_waiting": "Let me look up your appointment.",
+        "parameters": [
+          {
+            "name": "caller_number",
+            "type": "string",
+            "required": true,
+            "value": "{{user_number}}"
+          }
+        ]
+      },
+      {
+        "name": "reschedule_appointment",
+        "description": "Moves an existing roof inspection. Call find_appointment and check_availability first. The first call moves nothing and returns a sentence to read to the caller; after their yes, call again with the same details to move it.",
+        "spoken_while_waiting": "One moment, please.",
+        "parameters": [
+          {
+            "name": "start_time",
+            "type": "string",
+            "required": true,
+            "description": "The start_time value of the new slot, copied exactly as check_availability returned it."
+          },
+          {
+            "name": "current_start_time",
+            "type": "string",
+            "required": false,
+            "description": "Only if the caller has several appointments: the start_time of the one to move, copied exactly as find_appointment returned it."
+          },
+          {
+            "name": "caller_number",
+            "type": "string",
+            "required": true,
+            "value": "{{user_number}}"
+          }
+        ]
+      },
+      {
+        "name": "request_callback",
+        "description": "Passes a callback request to the office right away. Use it for an active leak, an insurance dispute, a complaint, or when another tool fails.",
+        "spoken_while_waiting": "Let me pass that to the office right now.",
+        "parameters": [
+          {
+            "name": "reason",
+            "type": "string",
+            "required": true,
+            "description": "Why the caller needs a call back, in one short sentence."
+          },
+          {
+            "name": "urgency",
+            "type": "string",
+            "required": true,
+            "description": "urgent if water is getting in now or someone may be in danger, otherwise normal."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "required": false,
+            "description": "Caller's full name, if they gave it."
+          },
+          {
+            "name": "phone_number",
+            "type": "string",
+            "required": false,
+            "description": "Only if the tool asked for a phone number: the number the caller said."
+          },
+          {
+            "name": "caller_number",
+            "type": "string",
+            "required": true,
+            "value": "{{user_number}}"
+          }
+        ]
+      }
+    ]
+  },
+  "built_in_functions": [
+    {
+      "name": "end_call",
+      "description": "Says goodbye and hangs up. Call it as soon as the caller says goodbye or needs nothing else, and for sales calls and wrong numbers. It speaks the goodbye itself.",
+      "spoken": "Sales call or wrong number: say \"Sorry, we can't help with that. Goodbye.\" Any other call: say \"Thanks for calling. Goodbye.\" Say nothing else."
+    }
+  ],
+  "post_call_analysis": [
+    {
+      "name": "topic",
+      "type": "selector",
+      "choices": [
+        "question_only",
+        "not_relevant",
+        "incomplete"
+      ],
+      "description": "What the call was about. question_only: the caller asked something and got an answer. not_relevant: sales, spam, wrong number or silence. incomplete: the caller wanted a visit or help but the call ended before it was done."
+    },
+    {
+      "name": "email_heard",
+      "type": "text",
+      "description": "The email address the caller said, written as an address, for example jane@mail.example. Leave empty if the caller gave none."
+    }
+  ]
+}
